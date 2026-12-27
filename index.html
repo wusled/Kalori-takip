@@ -412,8 +412,10 @@ function parseHealthLink(raw){
   if(!validNum(steps,0,200000)||!Number.isInteger(steps))throw Error("Adım sayısı okunamadı. Kestirmedeki Sağlık iznini ve sonucu kontrol et.");
   const energy=parseHealthNumber(params.get("energy"));
   const distance=parseHealthNumber(params.get("distance"));
-  if(params.has("energy")&&!validNum(energy,0,100000))throw Error("Aktif enerji değeri okunamadı.");
-  if(params.has("distance")&&!validNum(distance,0,1000))throw Error("Mesafe değeri okunamadı.");
+  // Sağlık henüz örnek üretmemişse isteğe bağlı alanlar boş gelebilir.
+  // Boş alanları eksik veri say; hatalı, dolu değerleri reddetmeye devam et.
+  if((params.get("energy")??"").trim()!==""&&!validNum(energy,0,100000))throw Error("Aktif enerji değeri okunamadı.");
+  if((params.get("distance")??"").trim()!==""&&!validNum(distance,0,1000))throw Error("Mesafe değeri okunamadı.");
   return {date,steps,energy,distance};
 }
 function applyHealthImport(values){
