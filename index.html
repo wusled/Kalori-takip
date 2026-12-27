@@ -92,10 +92,10 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:24px;line-
 <div class="grid">
 <section class="card hero">
   <div>
-    <p class="herotitle">Kalan kalori (adımlar dahil)</p>
+    <p class="herotitle">Kalan kalori (aktivite dahil)</p>
     <div class="hero-value"><span id="remainingStat">—</span> <small>kcal</small></div>
     <div class="progress" role="progressbar" aria-label="Günlük hedefe göre ilerleme" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="calProgress"><span id="progressBar"></span></div>
-    <p class="heronote">Hedef − alınan + adım tahmini. Aktivite enerjisi yaklaşık değerdir.</p>
+    <p class="heronote">Hedef − alınan + aktivite tahmini. Aktivite enerjisi yaklaşık değerdir.</p>
   </div>
   <div class="hero-stats">
     <div class="hero-stat"><span>Alınan</span><b id="eatenStat">0</b> <small>kcal</small></div>
@@ -140,6 +140,22 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:24px;line-
     <label for="stepsInput" class="muted">Bugünkü toplam adım</label>
     <div class="row space"><input id="stepsInput" type="number" inputmode="numeric" min="0" max="200000" step="1" placeholder="Örn. 6000"><button type="button" onclick="saveSteps()">Kaydet</button></div>
     <p id="activityInfo" class="note"></p>
+    <div class="metric-row" id="healthMetrics" hidden>
+      <div class="metric"><span>Sağlık · mesafe</span><b id="healthDistance">—</b></div>
+      <div class="metric"><span>Sağlık · aktif enerji</span><b id="healthEnergy">—</b></div>
+    </div>
+    <hr class="subdivider">
+    <div class="heading" style="display:flex;align-items:center;gap:8px">
+      <span class="headicon" style="background:var(--dangerSoft);color:var(--danger)" aria-hidden="true">♥</span>
+      <h3>Apple Sağlık</h3>
+    </div>
+    <p class="note" id="healthSyncInfo">Kestirmeyi kurduktan sonra adımlarını aktarabilirsin.</p>
+    <button class="full secondary space" type="button" onclick="runHealthShortcut()">Sağlık verilerini aktar</button>
+    <details style="margin-top:11px"><summary class="muted">Aktarım seçenekleri</summary>
+      <p class="note">Kestirme adı: <strong>Kalori Adim Aktar</strong>. Safari ve ana ekran uygulaması ayrı kayıt alanları kullanıyorsa panodaki aktarım bağlantısını buradan al.</p>
+      <button type="button" class="ghost full space" onclick="importFromClipboard()">Panodan aktar</button>
+      <button id="undoHealth" type="button" class="ghost full space" onclick="undoHealthImport()" hidden>Son Sağlık aktarımını geri al</button>
+    </details>
   </section>
   <section class="card">
     <div class="cardhead"><div class="heading"><span class="headicon" aria-hidden="true">↕</span><h2>Kilo takibi</h2></div><span class="meta">Son kayıtlar</span></div>
@@ -218,6 +234,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:24px;line-
 // Önceki sürümle geriye dönük uyumluluk: aynı Worker ve depolama anahtarı.
 const WORKER_URL = "https://calori-ai.wustafaakbas.workers.dev";
 const KEY = "kaloriTakipModernV1";
+const HEALTH_SHORTCUT = "Kalori Adim Aktar";
 const $ = id => document.getElementById(id);
 const fmt = (n, digits=0) => Number(n).toLocaleString("tr-TR",{maximumFractionDigits:digits,minimumFractionDigits:digits});
 const finite = n => typeof n === "number" && Number.isFinite(n);
@@ -277,7 +294,7 @@ function waterOf(d){return (Array.isArray(d?.waterEntries)?d.waterEntries:[]).re
 function hasFood(d){return foodsOf(d).length>0}
 function hasSteps(d){return Boolean(d?.stepsLogged)||stepsOf(d)>0}
 function hasWater(d){return Boolean(d?.waterLogged)||waterOf(d)>0}
-function activity(d){if(validNum(d?.activityKcal,0,200000))return d.activityKcal;return Math.round(stepsOf(d)*(validNum(state.stepRate,0,1)?state.stepRate:.04))}
+function activity(d){if(validNum(d?.healthEnergy,0,200000))return Math.round(d.healthEnergy);if(validNum(d?.activityKcal,0,200000))return d.activityKcal;return Math.round(stepsOf(d)*(validNum(state.stepRate,0,1)?state.stepRate:.04))}
 function weights(){
   // Aynı gün birden çok kayıt varsa grafikte ve raporda son ölçümü göster; eski ölçümler silinmez.
   const map=new Map();
@@ -317,7 +334,8 @@ function render(){
   $("eatenStat").textContent=fmt(total);$("burnStat").textContent=fmt(burn);$("stepsStat").textContent=fmt(stepsOf(d));
   $("remainingStat").textContent=goal>0?fmt(goal-total+burn):"—";pctBar("calProgress","progressBar",goal>0?100*Math.max(0,total-burn)/goal:0);
   const st=$("stepsInput");if(document.activeElement!==st && st.dataset.editing!=="1")st.value=hasSteps(d)?stepsOf(d):"";
-  $("activityInfo").textContent=hasSteps(d)?fmt(stepsOf(d))+" adım · yaklaşık "+fmt(burn)+" kcal":"Adım sayını kaydettiğinde tahmini aktivite enerjisi hesaplanır.";
+  $("activityInfo").textContent=hasSteps(d)?fmt(stepsOf(d))+" adım · yaklaşık "+fmt(burn)+" kcal"+(d.activitySource==="health"?(validNum(d.healthEnergy,0,200000)?" (Apple Sağlık)":" (adım tahmini)"):""):"Adım sayını kaydettiğinde tahmini aktivite enerjisi hesaplanır.";
+  renderHealth(d);
   renderFoods(d);renderWater(d);renderWeight();
   if(currentTab==="past")renderPast();
   if(currentTab==="report")renderReport();
@@ -364,9 +382,94 @@ function removeWater(){const d=ensureDay();if(!d.waterEntries.length)return;d.wa
 function saveSteps(){
   const el=$("stepsInput"),n=Number(el.value);
   if(!el.value.trim()||!Number.isInteger(n)||!validNum(n,0,200000)){showToast("Geçerli bir adım sayısı gir.");return}
-  const d=ensureDay();d.steps=n;d.stepsLogged=true;d.activityKcal=Math.round(n*state.stepRate);el.dataset.editing="0";el.blur();commit("Adım sayısı kaydedildi.")
+  const d=ensureDay();d.steps=n;d.stepsLogged=true;d.activityKcal=Math.round(n*state.stepRate);d.activitySource="manual";delete d.healthEnergy;delete d.healthDistanceKm;delete d.healthSyncedAt;delete d.healthUndo;el.dataset.editing="0";el.blur();commit("Adım sayısı kaydedildi.")
 }
 $("stepsInput").addEventListener("input",()=>{$("stepsInput").dataset.editing="1"});
+
+// Apple Sağlık verisi Kestirmeler üzerinden gelir; HealthKit'e web'den doğrudan erişilmez.
+// Fragment (#) sunucuya iletilmez. URL verisi yalnızca yerel günlükte saklanır.
+// Örnek: #health=1&date=2026-12-27&steps=1492&distance=1.15&energy=87
+function parseHealthNumber(raw,isSteps=false){
+  if(raw===null||raw===undefined||String(raw).trim()==="")return null;
+  const input=String(raw).trim().replace(/[\u00a0\u202f\s]/g,"");
+  if(isSteps && /^\d{1,3}(?:[.,]\d{3})+$/.test(input))return Number(input.replace(/[.,]/g,""));
+  if(!/^\d+(?:[.,]\d+)?$/.test(input))return null;
+  const n=Number(input.replace(",","."));return Number.isFinite(n)?n:null;
+}
+function parseHealthLink(raw){
+  let str=String(raw??"").trim();
+  // Accept this app's URL, a bare fragment, or the fragment copied by Shortcuts.
+  if(/^https?:\/\//i.test(str)){
+    const u=new URL(str);
+    if(u.origin!=="https://wusled.github.io"||u.pathname.replace(/\/$/,"")!=="/Kalori-takip")throw Error("Bu bağlantı Kalori Takip uygulamasına ait değil.");
+    str=u.hash;
+  }
+  const params=new URLSearchParams(str.replace(/^#/,""));
+  if(params.get("health")!=="1")throw Error("Geçerli bir Apple Sağlık aktarım bağlantısı bulunamadı.");
+  const date=params.get("date")||dateKey();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date!==dateKey())throw Error("Bu bağlantı bugüne ait değil. Kestirmeyi yeniden çalıştır.");
+  const steps=parseHealthNumber(params.get("steps"),true);
+  if(!validNum(steps,0,200000)||!Number.isInteger(steps))throw Error("Adım sayısı okunamadı. Kestirmedeki Sağlık iznini ve sonucu kontrol et.");
+  const energy=parseHealthNumber(params.get("energy"));
+  const distance=parseHealthNumber(params.get("distance"));
+  if(params.has("energy")&&!validNum(energy,0,100000))throw Error("Aktif enerji değeri okunamadı.");
+  if(params.has("distance")&&!validNum(distance,0,1000))throw Error("Mesafe değeri okunamadı.");
+  return {date,steps,energy,distance};
+}
+function applyHealthImport(values){
+  // Aynı günlük toplam yeniden geldiğinde artırma; onunla değiştir.
+  const d=ensureDay(values.date);
+  const keys=["steps","stepsLogged","activityKcal","activitySource","healthEnergy","healthDistanceKm","healthSyncedAt"];
+  const previous={};
+  for(const k of keys)if(Object.prototype.hasOwnProperty.call(d,k))previous[k]=d[k];
+  d.healthUndo=previous;
+  d.steps=values.steps;d.stepsLogged=true;d.activitySource="health";
+  if(values.energy!==null){d.healthEnergy=values.energy;d.activityKcal=Math.round(values.energy)}
+  else{delete d.healthEnergy;d.activityKcal=Math.round(values.steps*state.stepRate)}
+  if(values.distance!==null)d.healthDistanceKm=values.distance;
+  else delete d.healthDistanceKm;
+  d.healthSyncedAt=new Date().toISOString();
+  $("stepsInput").dataset.editing="0";$("stepsInput").blur();
+  commit("Apple Sağlık: "+fmt(values.steps)+" adım aktarıldı.");
+}
+function importHealthLink(raw){
+  const data=parseHealthLink(raw);
+  applyHealthImport(data);
+}
+function consumeHealthFragment(){
+  if(typeof location==="undefined"||!location.hash||!new URLSearchParams(location.hash.slice(1)).has("health"))return;
+  const fragment=location.hash;
+  // Aktarım bağlantısının tekrar yüklemeyle çalışmasını ve geçmişte kalmasını önle.
+  try{history.replaceState(history.state,"",location.pathname+location.search)}catch(e){}
+  try{importHealthLink(fragment)}catch(e){showToast(e.message||"Sağlık verisi aktarılamadı.")}
+}
+function runHealthShortcut(){
+  window.location.href="shortcuts://run-shortcut?name="+encodeURIComponent(HEALTH_SHORTCUT);
+}
+async function importFromClipboard(){
+  let raw=null;
+  try{if(navigator.clipboard?.readText)raw=await navigator.clipboard.readText()}catch(e){}
+  if(!raw)raw=prompt("Kestirmeden kopyalanan aktarım bağlantısını yapıştır:");
+  if(!raw)return;
+  try{importHealthLink(raw)}catch(e){showToast(e.message||"Aktarım bağlantısı okunamadı.")}
+}
+function undoHealthImport(){
+  const d=ensureDay(),before=d.healthUndo;if(!before)return;
+  for(const k of ["steps","stepsLogged","activityKcal","activitySource","healthEnergy","healthDistanceKm","healthSyncedAt"])delete d[k];
+  Object.assign(d,before);delete d.healthUndo;$("stepsInput").dataset.editing="0";commit("Sağlık aktarımı geri alındı.");
+}
+function renderHealth(d){
+  const hasDistance=validNum(d.healthDistanceKm,0,1000),hasEnergy=validNum(d.healthEnergy,0,100000);
+  $("healthMetrics").hidden=!(hasDistance||hasEnergy);
+  $("healthDistance").textContent=hasDistance?fmt(d.healthDistanceKm,2)+" km":"—";
+  $("healthEnergy").textContent=hasEnergy?fmt(Math.round(d.healthEnergy))+" kcal":"—";
+  $("undoHealth").hidden=!d.healthUndo;
+  if(d.activitySource==="health"&&d.healthSyncedAt){
+    const time=new Date(d.healthSyncedAt).toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"});
+    $("healthSyncInfo").textContent="Son aktarım: "+time+" · "+fmt(stepsOf(d))+" adım";
+  }else $("healthSyncInfo").textContent="Kestirmeyi kurduktan sonra adımlarını aktarabilirsin.";
+}
+
 function saveWeight(){
   const el=$("weightInput"),v=Number(el.value);if(!el.value||!validNum(v,1,500)){showToast("Geçerli bir kilo gir.");return}
   const k=dateKey();const previous=state.weights.map((x,i)=>x.date===k?i:-1).filter(i=>i>=0).pop();
@@ -402,7 +505,7 @@ function saveSettings(){
   if(!validNum(waterGoal,1,10000)||!validNum(glassSize,1,2000)){showToast("Su hedefini ve bardak hacmini kontrol et.");return}
   if((startWeight!==null&&!validNum(startWeight,1,500))||(goalWeight!==null&&!validNum(goalWeight,1,500))){showToast("Kilo alanlarını kontrol et.");return}
   const d=ensureDay();Object.assign(state,{goal:goal===null?null:Math.round(goal),stepRate,waterGoal:Math.round(waterGoal),glassSize:Math.round(glassSize),startWeight,goalWeight,theme});
-  if(hasSteps(d))d.activityKcal=Math.round(stepsOf(d)*stepRate);
+  if(hasSteps(d)&&!validNum(d.healthEnergy,0,200000))d.activityKcal=Math.round(stepsOf(d)*stepRate);
   applyTheme();commit("Ayarlar kaydedildi.")
 }
 function setAIResult(kind,message,isError=false){
@@ -530,7 +633,8 @@ function renderPast(){
     for(const x of foodsOf(d))content.append(foodRow(x,0,false,k));
     const metrics=document.createElement("div");metrics.className="history-metrics";
     const chip=text=>{const c=document.createElement("span");c.className="chip";c.textContent=text;metrics.append(c)};
-    if(hasSteps(d)){chip(fmt(stepsOf(d))+" adım");chip("≈ "+fmt(activity(d))+" kcal aktivite")}
+    if(hasSteps(d)){chip(fmt(stepsOf(d))+" adım");chip("≈ "+fmt(activity(d))+" kcal aktivite");if(d.activitySource==="health")chip("Apple Sağlık")}
+    if(validNum(d?.healthDistanceKm,0,1000))chip(fmt(d.healthDistanceKm,2)+" km");
     if(hasWater(d))chip(fmt(waterOf(d))+" ml su");
     if(wm.has(k))chip(fmt(wm.get(k),1)+" kg");
     content.append(metrics);details.append(sum,content);box.append(details)
@@ -586,7 +690,8 @@ function checkDay(){const now=dateKey();if(now!==activeDate){activeDate=now;$("s
 setInterval(checkDay,15000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){checkDay();drawVisibleCharts()}});
 window.addEventListener("storage",e=>{if(e.key===KEY&&e.newValue&&!storageBlocked){state=loadState();applyTheme();render();if(currentTab==="settings")populateSettings()}});
-applyTheme();populateSettings();render();requestAnimationFrame(drawVisibleCharts);
+window.addEventListener("hashchange",consumeHealthFragment);
+applyTheme();populateSettings();render();consumeHealthFragment();requestAnimationFrame(drawVisibleCharts);
 </script>
 </body>
 </html>
